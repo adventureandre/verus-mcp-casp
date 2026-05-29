@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import pg from "pg";
+import { searchChunks } from "./search.mjs";
 
 const { Pool } = pg;
 
@@ -35,21 +36,18 @@ function safeIdent(name) {
 // ========================================
 server.tool(
   "searchChunksByText",
-  "Busca chunks de normas em ia_chunks por trecho de texto (ILIKE). Útil quando a IA tem palavras-chave ou nome da norma. Retorna até `limit` chunks ordenados por id.",
+  "Busca chunks de normas em ia_chunks por relevância. Passe a pergunta ou os termos em linguagem natural (português) — NÃO precisa ser a substring exata. Usa full-text em português e, se necessário, casa por termos individuais. Retorna até `limit` chunks ordenados por relevância, cada um com `score`; o campo `strategy` indica como o match foi feito (fts | all-terms | any-term | ilike).",
   {
-    text: z.string().min(2).describe("Palavra-chave ou trecho de texto a procurar"),
+    text: z.string().min(2).describe("Pergunta ou termos em linguagem natural (PT). Não precisa ser substring exata."),
     limit: z.number().int().positive().max(MAX_ROWS).optional().default(10),
     column: z.string().optional().default("conteudo")
-      .describe("Coluna de texto onde aplicar o ILIKE (default: conteudo). Ajuste se o schema usar outro nome — ver describeSchema."),
+      .describe("Coluna de texto onde buscar (default: conteudo). Ajuste se o schema usar outro nome — ver describeSchema."),
   },
   async ({ text, limit, column }) => {
     try {
       const col = safeIdent(column);
-      const { rows } = await pool.query(
-        `SELECT * FROM ${CHUNKS_TABLE} WHERE ${col} ILIKE $1 ORDER BY 1 LIMIT $2`,
-        [`%${text}%`, limit]
-      );
-      return jsonTxt({ success: true, total: rows.length, chunks: rows });
+      const { strategy, rows } = await searchChunks(pool, CHUNKS_TABLE, col, text, limit);
+      return jsonTxt({ success: true, strategy, total: rows.length, chunks: rows });
     } catch (error) {
       return jsonTxt({ success: false, error: error.message });
     }
